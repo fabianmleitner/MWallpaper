@@ -1,0 +1,678 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MWallpaper"
+        Width="980"
+        Height="600"
+        MinWidth="700"
+        MinHeight="430"
+        Background="#141416"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        FontSize="13"
+        Foreground="#F9FAFB"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="42"
+                      ResizeBorderThickness="6"
+                      GlassFrameThickness="0"
+                      CornerRadius="0"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <!-- Vaulted Dark Theme Tokens -->
+        <SolidColorBrush x:Key="BgBase" Color="#141416"/>
+        <SolidColorBrush x:Key="BgComposer" Color="#262629"/>
+        <SolidColorBrush x:Key="BgControl" Color="#323338"/>
+        <SolidColorBrush x:Key="SidebarGlassActive" Color="#26FFFFFF"/>
+        <SolidColorBrush x:Key="SidebarGlassHover" Color="#14FFFFFF"/>
+        <SolidColorBrush x:Key="BorderL1" Color="#12FFFFFF"/>
+        <SolidColorBrush x:Key="BorderL2" Color="#1EFFFFFF"/>
+        <SolidColorBrush x:Key="TextPrimary" Color="#F9FAFB"/>
+        <SolidColorBrush x:Key="TextSecondary" Color="#D4D7DC"/>
+        <SolidColorBrush x:Key="TextTertiary" Color="#A3A8B0"/>
+        <SolidColorBrush x:Key="TextCaption" Color="#81858C"/>
+        <SolidColorBrush x:Key="VaultedAccent" Color="#4868B2"/>
+        <SolidColorBrush x:Key="VaultedAccentHover" Color="#5686FE"/>
+        <SolidColorBrush x:Key="StatusSuccess" Color="#4ED17E"/>
+
+        <!-- Vaulted Frosted Atmospheric Sidebar Gradient -->
+        <LinearGradientBrush x:Key="BgSidebarWash" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#2B2E36" Offset="0.0"/>
+            <GradientStop Color="#25262A" Offset="0.32"/>
+            <GradientStop Color="#222327" Offset="0.72"/>
+            <GradientStop Color="#27262E" Offset="1.0"/>
+        </LinearGradientBrush>
+
+        <!-- Vaulted Button Style (smooth 120ms hover/press transitions, no borders or focus rings) -->
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="13,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="PressScale" ScaleX="1" ScaleY="1"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="Box"
+                                    CornerRadius="12"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    Padding="{TemplateBinding Padding}"
+                                    Background="{TemplateBinding Background}">
+                                <ContentPresenter VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                            </Border>
+                            <Border x:Name="Shade"
+                                    CornerRadius="12"
+                                    Background="White"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Tag" Value="caption">
+                                <Setter TargetName="Box" Property="CornerRadius" Value="0"/>
+                                <Setter TargetName="Shade" Property="CornerRadius" Value="0"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="compact">
+                                <Setter TargetName="Box" Property="CornerRadius" Value="8"/>
+                                <Setter TargetName="Shade" Property="CornerRadius" Value="8"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="segment">
+                                <Setter TargetName="Box" Property="CornerRadius" Value="9"/>
+                                <Setter TargetName="Shade" Property="CornerRadius" Value="9"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="pill">
+                                <Setter TargetName="Box" Property="CornerRadius" Value="16"/>
+                                <Setter TargetName="Shade" Property="CornerRadius" Value="16"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="screen">
+                                <Setter TargetName="Box" Property="CornerRadius" Value="15"/>
+                                <Setter TargetName="Shade" Property="CornerRadius" Value="15"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="primary">
+                                <Setter TargetName="Box" Property="CornerRadius" Value="16"/>
+                                <Setter TargetName="Shade" Property="CornerRadius" Value="16"/>
+                                <Setter TargetName="Shade" Property="Background" Value="White"/>
+                            </Trigger>
+
+                            <!-- Smooth 120ms Hover Animation -->
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Shade" Storyboard.TargetProperty="Opacity" To="0.09" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Shade" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+
+                            <!-- Subtle hover on monitor preview -->
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="Tag" Value="screen"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Shade" Property="Opacity" Value="0.04"/>
+                            </MultiTrigger>
+
+                            <!-- Close button red hover -->
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="Name" Value="CloseWindow"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Shade" Property="Background" Value="#E81123"/>
+                                <Setter TargetName="Shade" Property="Opacity" Value="0.88"/>
+                            </MultiTrigger>
+
+                            <!-- Tactile Press Feedback -->
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Shade" Storyboard.TargetProperty="Opacity" To="0.16" Duration="0:0:0.06"/>
+                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="0.985" Duration="0:0:0.06"/>
+                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="0.985" Duration="0:0:0.06"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="PressScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Box" Property="Opacity" Value="0.38"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Vaulted Sidebar List Row (H36, R10, smooth 150ms glass fill, ZERO click border) -->
+        <Style TargetType="ListBoxItem">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+            <Setter Property="Margin" Value="0,1.5"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Grid Height="36">
+                            <Border x:Name="HoverFill"
+                                    CornerRadius="10"
+                                    Background="{StaticResource SidebarGlassHover}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"/>
+                            <Border x:Name="SelectedFill"
+                                    CornerRadius="10"
+                                    Background="{StaticResource SidebarGlassActive}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"/>
+                            <Border Padding="12,0" Background="Transparent">
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverFill" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverFill" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="SelectedFill" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="SelectedFill" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Vaulted ToolTip Style -->
+        <Style TargetType="ToolTip">
+            <Setter Property="Background" Value="#3A3C42"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#24FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+
+        <!-- Vaulted ScrollBar Style -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent">
+                            <Track Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb MinHeight="24">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border Name="Grip" Background="#3C3C3D" CornerRadius="3" Margin="2"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Grip" Property="Background" Value="#545557"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Name="Root" Background="{StaticResource BgBase}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="232" Name="Rail"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Sidebar (Vaulted frosted atmospheric rail) -->
+        <Border Name="Sidebar"
+                Background="{StaticResource BgSidebarWash}"
+                BorderThickness="0,0,1,0"
+                BorderBrush="{StaticResource BorderL1}"
+                ClipToBounds="True">
+            <DockPanel MinWidth="196">
+                <!-- Top-right Collapse Button + Signature Script Wordmark -->
+                <StackPanel DockPanel.Dock="Top" Margin="14,8,10,0">
+                    <DockPanel Height="28" LastChildFill="False">
+                        <Button DockPanel.Dock="Right"
+                                Name="Collapse"
+                                Tag="compact"
+                                WindowChrome.IsHitTestVisibleInChrome="True"
+                                ToolTip="Collapse sidebar (Ctrl+Shift+S)"
+                                AutomationProperties.Name="Collapse sidebar"
+                                Width="28"
+                                Height="28"
+                                Padding="0">
+                            <Path Stroke="#D4D7DC"
+                                  StrokeThickness="1.3"
+                                  Data="M2.5,1 H13.5 Q16,1 16,3.5 V11.5 Q16,14 13.5,14 H2.5 Q0,14 0,11.5 V3.5 Q0,1 2.5,1 M5.5,1 V14"/>
+                        </Button>
+                    </DockPanel>
+                    <TextBlock Text="MWallpaper"
+                               FontFamily="French Script MT, Gabriola, Georgia"
+                               FontSize="34"
+                               FontWeight="Normal"
+                               Foreground="{StaticResource TextPrimary}"
+                               Margin="4,-4,0,12"/>
+                </StackPanel>
+
+                <!-- Bottom Sidebar Row: Autostart with smooth sliding Vaulted Toggle Switch -->
+                <Border DockPanel.Dock="Bottom"
+                        BorderThickness="0,1,0,0"
+                        BorderBrush="{StaticResource BorderL1}"
+                        Padding="16,13,16,14">
+                    <CheckBox Name="Startup"
+                              Cursor="Hand"
+                              Foreground="{StaticResource TextSecondary}"
+                              FontSize="13"
+                              FontWeight="Normal"
+                              FocusVisualStyle="{x:Null}"
+                              ToolTip="Start MWallpaper in the system tray at sign-in"
+                              Content="Start with Windows">
+                        <CheckBox.Template>
+                            <ControlTemplate TargetType="CheckBox">
+                                <DockPanel Background="Transparent">
+                                    <Border Name="Track"
+                                            DockPanel.Dock="Right"
+                                            Width="34"
+                                            Height="20"
+                                            CornerRadius="10"
+                                            Background="#24FFFFFF"
+                                            BorderThickness="0">
+                                        <Grid>
+                                            <Border Name="TrackOn"
+                                                    CornerRadius="9"
+                                                    Background="#F9FAFB"
+                                                    Opacity="0"/>
+                                            <Ellipse Name="Knob"
+                                                     Width="14"
+                                                     Height="14"
+                                                     Fill="#D4D7DC"
+                                                     Margin="2,0,0,0"
+                                                     HorizontalAlignment="Left"
+                                                     VerticalAlignment="Center">
+                                                <Ellipse.RenderTransform>
+                                                    <TranslateTransform x:Name="KnobShift" X="0"/>
+                                                </Ellipse.RenderTransform>
+                                            </Ellipse>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe Fluent Icons"
+                                                   FontSize="14"
+                                                   Foreground="{StaticResource TextSecondary}"
+                                                   Margin="0,0,10,0"
+                                                   VerticalAlignment="Center"
+                                                   Text="&#xE713;"/>
+                                        <ContentPresenter VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+                                        <Setter TargetName="Track" Property="Background" Value="#2CFFFFFF"/>
+                                    </Trigger>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter TargetName="Knob" Property="Fill" Value="#141416"/>
+                                        <Trigger.EnterActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetName="KnobShift" Storyboard.TargetProperty="X" To="14" Duration="0:0:0.18">
+                                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                    <DoubleAnimation Storyboard.TargetName="TrackOn" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18"/>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.EnterActions>
+                                        <Trigger.ExitActions>
+                                            <BeginStoryboard>
+                                                <Storyboard>
+                                                    <DoubleAnimation Storyboard.TargetName="KnobShift" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.18">
+                                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                                    </DoubleAnimation>
+                                                    <DoubleAnimation Storyboard.TargetName="TrackOn" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.18"/>
+                                                </Storyboard>
+                                            </BeginStoryboard>
+                                        </Trigger.ExitActions>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </CheckBox.Template>
+                    </CheckBox>
+                </Border>
+
+                <!-- Sidebar Navigation & Sliding Segmented Control -->
+                <DockPanel Margin="10,0,10,8">
+                    <!-- Vaulted Quick Link -->
+                    <Button DockPanel.Dock="Top"
+                            Name="Identify"
+                            Tag="compact"
+                            Background="Transparent"
+                            BorderBrush="Transparent"
+                            Foreground="{StaticResource TextSecondary}"
+                            FontWeight="Normal"
+                            HorizontalContentAlignment="Left"
+                            Height="34"
+                            Padding="10,0"
+                            Margin="0,0,0,14"
+                            FontSize="13"
+                            ToolTip="Show display numbers on your monitors"
+                            AutomationProperties.Name="Identify displays">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock FontFamily="Segoe Fluent Icons"
+                                       FontSize="14"
+                                       Foreground="{StaticResource TextSecondary}"
+                                       Margin="0,0,10,0"
+                                       VerticalAlignment="Center"
+                                       Text="&#xE7F4;"/>
+                            <TextBlock VerticalAlignment="Center">Identify displays</TextBlock>
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Section Label -->
+                    <TextBlock DockPanel.Dock="Top"
+                               Foreground="{StaticResource TextTertiary}"
+                               Margin="10,0,0,8"
+                               FontSize="12"
+                               FontWeight="Normal"
+                               Text="Desktops"/>
+
+                    <!-- Desktops List -->
+                    <ListBox Name="Tabs"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="Virtual desktops"/>
+                </DockPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main Workspace (Vaulted #141416 canvas) -->
+        <DockPanel Grid.Column="1" Background="{StaticResource BgBase}">
+            <!-- Ultra-minimal Top Bar -->
+            <DockPanel DockPanel.Dock="Top" Height="42" Margin="20,0,0,0" Background="Transparent">
+                <!-- Window Caption Controls -->
+                <StackPanel Orientation="Horizontal"
+                            DockPanel.Dock="Right"
+                            WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button Name="Minimize"
+                            Content="&#xE921;"
+                            FontSize="10"
+                            FontFamily="Segoe Fluent Icons"
+                            Foreground="{StaticResource TextTertiary}"
+                            Width="46"
+                            Padding="0"
+                            Tag="caption"
+                            AutomationProperties.Name="Minimize"/>
+                    <Button Name="Maximize"
+                            Content="&#xE922;"
+                            FontSize="10"
+                            FontFamily="Segoe Fluent Icons"
+                            Foreground="{StaticResource TextTertiary}"
+                            Width="46"
+                            Padding="0"
+                            Tag="caption"
+                            AutomationProperties.Name="Maximize"/>
+                    <Button Name="CloseWindow"
+                            Content="&#xE8BB;"
+                            FontSize="10"
+                            FontFamily="Segoe Fluent Icons"
+                            Foreground="{StaticResource TextTertiary}"
+                            Width="46"
+                            Padding="0"
+                            Tag="caption"
+                            AutomationProperties.Name="Close"
+                            ToolTip="Keep running in system tray"/>
+                </StackPanel>
+
+                <!-- Expand Sidebar Button (when collapsed) -->
+                <Button Name="Expand"
+                        Tag="compact"
+                        WindowChrome.IsHitTestVisibleInChrome="True"
+                        DockPanel.Dock="Left"
+                        Visibility="Collapsed"
+                        ToolTip="Open sidebar (Ctrl+Shift+S)"
+                        AutomationProperties.Name="Open sidebar"
+                        Width="28"
+                        Height="28"
+                        Padding="0"
+                        Margin="0,0,10,0">
+                    <Path Stroke="#D4D7DC"
+                          StrokeThickness="1.3"
+                          Data="M2.5,1 H13.5 Q16,1 16,3.5 V11.5 Q16,14 13.5,14 H2.5 Q0,14 0,11.5 V3.5 Q0,1 2.5,1 M5.5,1 V14"/>
+                </Button>
+
+                <!-- Active Desktop Heading -->
+                <TextBlock Name="Heading"
+                           TextTrimming="CharacterEllipsis"
+                           FontWeight="Medium"
+                           FontSize="13.5"
+                           Foreground="{StaticResource TextSecondary}"
+                           VerticalAlignment="Center"/>
+            </DockPanel>
+
+            <!-- Bottom Vaulted Composer-Style Dock (Meta Strip + Floating R20 Card) -->
+            <StackPanel DockPanel.Dock="Bottom" Margin="32,0,32,20">
+                <!-- Vaulted Meta Strip directly above card -->
+                <DockPanel Margin="4,0,4,9">
+                    <StackPanel Name="ActiveBadge"
+                                DockPanel.Dock="Right"
+                                Orientation="Horizontal"
+                                Visibility="Collapsed"
+                                VerticalAlignment="Center">
+                        <Ellipse Width="6"
+                                 Height="6"
+                                 Fill="{StaticResource StatusSuccess}"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center"/>
+                        <TextBlock Text="Active in Windows"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextSecondary}"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock FontFamily="Segoe Fluent Icons"
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextSecondary}"
+                                   Margin="0,0,7,0"
+                                   VerticalAlignment="Center"
+                                   Text="&#xE7F4;"/>
+                        <TextBlock Name="MonitorName"
+                                   FontSize="12.5"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource TextPrimary}"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Vaulted Floating Composer Card (R20, #262629) -->
+                <Border CornerRadius="20"
+                        Background="{StaticResource BgComposer}"
+                        BorderThickness="1"
+                        BorderBrush="{StaticResource BorderL2}"
+                        Padding="14,12,14,12">
+                    <StackPanel>
+                        <!-- Upper Content Row: Current Wallpaper Details -->
+                        <TextBlock Name="Details"
+                                   Foreground="{StaticResource TextTertiary}"
+                                   FontSize="12.5"
+                                   Margin="4,0,4,10"
+                                   TextTrimming="CharacterEllipsis"/>
+
+                        <!-- Lower Action Toolbar -->
+                        <DockPanel Name="Editor">
+                            <!-- Right side: Pending Save / Cancel or Status -->
+                            <DockPanel Name="Pending" DockPanel.Dock="Right" Visibility="Collapsed">
+                                <Button DockPanel.Dock="Right"
+                                        Name="Save"
+                                        Tag="primary"
+                                        Content="Apply"
+                                        Background="{StaticResource VaultedAccent}"
+                                        BorderBrush="Transparent"
+                                        Foreground="#F9FAFB"
+                                        FontWeight="Medium"
+                                        Height="32"
+                                        Padding="16,0"
+                                        ToolTip="Save all desktops (Ctrl+S)"/>
+                                <Button DockPanel.Dock="Right"
+                                        Name="Cancel"
+                                        Tag="pill"
+                                        Content="Discard"
+                                        Background="Transparent"
+                                        BorderBrush="Transparent"
+                                        Foreground="{StaticResource TextTertiary}"
+                                        Height="32"
+                                        Margin="0,0,6,0"
+                                        Padding="12,0"/>
+                                <TextBlock Name="Status"
+                                           VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextCaption}"
+                                           FontSize="12"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                           Margin="0,0,10,0"/>
+                            </DockPanel>
+
+                            <!-- Left side: Image Picker & Color Picker -->
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Name="Image"
+                                        Tag="pill"
+                                        Background="{StaticResource BgControl}"
+                                        BorderBrush="Transparent"
+                                        Foreground="{StaticResource TextPrimary}"
+                                        Height="32"
+                                        Padding="12,0,14,0"
+                                        Margin="0,0,8,0"
+                                        AutomationProperties.Name="Choose image">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock FontFamily="Segoe Fluent Icons"
+                                                   FontSize="13"
+                                                   Foreground="{StaticResource TextPrimary}"
+                                                   Margin="0,0,7,0"
+                                                   VerticalAlignment="Center"
+                                                   Text="&#xE710;"/>
+                                        <TextBlock VerticalAlignment="Center" FontSize="12.5">Choose image</TextBlock>
+                                    </StackPanel>
+                                </Button>
+                                <Button Name="Color"
+                                        Tag="pill"
+                                        Background="Transparent"
+                                        BorderBrush="Transparent"
+                                        Foreground="{StaticResource TextSecondary}"
+                                        FontWeight="Normal"
+                                        Height="32"
+                                        Padding="10,0,12,0"
+                                        AutomationProperties.Name="Choose color">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock FontFamily="Segoe Fluent Icons"
+                                                   FontSize="13.5"
+                                                   Foreground="{StaticResource TextTertiary}"
+                                                   Margin="0,0,7,0"
+                                                   VerticalAlignment="Center"
+                                                   Text="&#xE790;"/>
+                                        <TextBlock VerticalAlignment="Center" FontSize="12.5">Color</TextBlock>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Hero Monitor Preview Stage -->
+            <Grid Background="{StaticResource BgBase}">
+                <Canvas Name="Map"
+                        Margin="32,10,32,14"
+                        ClipToBounds="False"
+                        RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</Window>
