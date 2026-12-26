@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Compiles the x64 Windows installer (dist\MWallpaper-Setup-2.0.0-x64.exe) using Inno Setup 6.
+    Compiles the x64 Windows installer (dist\MWallpaper-Setup-2.0.1-x64.exe) using Inno Setup 6.
 .PARAMETER SkipBuild
     Skip running cargo build --release if target\release\MWallpaper.exe already exists.
 #>
@@ -41,11 +41,11 @@ try {
         throw "Inno Setup compiler failed with exit code $LASTEXITCODE"
     }
 
-    $setupExe = Join-Path $repoRoot "dist\MWallpaper-Setup-2.0.0-x64.exe"
+    $setupExe = Join-Path $repoRoot "dist\MWallpaper-Setup-2.0.1-x64.exe"
     if (Test-Path $setupExe) {
         $sizeMb = [math]::Round((Get-Item $setupExe).Length / 1MB, 2)
         $hash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLower()
-        Set-Content -Path "$setupExe.sha256" -Value "$hash  MWallpaper-Setup-2.0.0-x64.exe" -NoNewline
+        Set-Content -Path "$setupExe.sha256" -Value "$hash  MWallpaper-Setup-2.0.1-x64.exe" -NoNewline
         Write-Host ""
         Write-Host "Installer built: $setupExe ($sizeMb MB)" -ForegroundColor Green
     }
