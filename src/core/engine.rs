@@ -96,7 +96,7 @@ fn is_still_active(expected_desktop: &str) -> bool {
         return now.eq_ignore_ascii_case(expected_desktop);
     }
     let ids = virtual_desktop_ids();
-    ids.len() == 1 && ids[0].eq_ignore_ascii_case(expected_desktop)
+    ids.is_empty() || (ids.len() == 1 && ids[0].eq_ignore_ascii_case(expected_desktop))
 }
 
 fn find_choice<'a>(saved: &'a [Choice], desktop: &str, monitor: &str) -> Option<&'a Choice> {

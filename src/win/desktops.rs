@@ -11,11 +11,31 @@ use windows_sys::Win32::System::Registry::{
     RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ,
     KEY_SET_VALUE, REG_BINARY, REG_NOTIFY_CHANGE_LAST_SET, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcessId, WaitForMultipleObjects,
+};
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn ProcessIdToSessionId(dwprocessid: u32, psessionid: *mut u32) -> i32;
+}
 
 const VIRTUAL_DESKTOPS_SUBKEY: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops";
+const DEFAULT_DESKTOP_ID: &str = "{00000000-0000-0000-0000-000000000000}";
 const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+fn session_virtual_desktops_subkey() -> Option<String> {
+    let mut session_id: u32 = 0;
+    let ok = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session_id) };
+    if ok != 0 {
+        Some(format!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SessionInfo\\{session_id}\\VirtualDesktops"
+        ))
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtualDesktopInfo {
@@ -127,8 +147,19 @@ pub fn read_reg_string(subkey: &str, value_name: &str) -> Option<String> {
 }
 
 pub fn active_desktop_id() -> Option<String> {
-    let bytes = read_reg_binary(VIRTUAL_DESKTOPS_SUBKEY, "CurrentVirtualDesktop")?;
-    format_guid_bytes(&bytes)
+    if let Some(bytes) = read_reg_binary(VIRTUAL_DESKTOPS_SUBKEY, "CurrentVirtualDesktop") {
+        if let Some(guid) = format_guid_bytes(&bytes) {
+            return Some(guid);
+        }
+    }
+    if let Some(session_key) = session_virtual_desktops_subkey() {
+        if let Some(bytes) = read_reg_binary(&session_key, "CurrentVirtualDesktop") {
+            if let Some(guid) = format_guid_bytes(&bytes) {
+                return Some(guid);
+            }
+        }
+    }
+    None
 }
 
 pub fn virtual_desktop_ids() -> Vec<String> {
@@ -157,7 +188,22 @@ pub fn desktop_registry_wallpaper(id: &str) -> Option<String> {
 pub fn list_desktops() -> Result<(Vec<VirtualDesktopInfo>, String), String> {
     let ids = virtual_desktop_ids();
     if ids.is_empty() {
-        return Err("Could not detect Windows virtual desktops.".to_string());
+        // Windows 10 (and fresh Windows 11) omit VirtualDesktopIDs until a second desktop is
+        // created. Fall back gracefully to a single active "Desktop 1".
+        let active = active_desktop_id().unwrap_or_else(|| DEFAULT_DESKTOP_ID.to_string());
+        let name = if active == DEFAULT_DESKTOP_ID {
+            "Desktop 1".to_string()
+        } else {
+            desktop_name(&active, 0)
+        };
+        return Ok((
+            vec![VirtualDesktopInfo {
+                id: active.clone(),
+                name,
+                is_active: true,
+            }],
+            active,
+        ));
     }
     let active = active_desktop_id()
         .filter(|id| ids.iter().any(|x| x.eq_ignore_ascii_case(id)))
@@ -266,6 +312,7 @@ where
             }
             let activate_handle = activate_event_raw as HANDLE;
             let subkey_w = encode_wide(VIRTUAL_DESKTOPS_SUBKEY);
+            let session_subkey_w = session_virtual_desktops_subkey().map(|s| encode_wide(&s));
 
             while !stop_flag.load(Ordering::Relaxed) {
                 let mut hkey: HKEY = null_mut();
@@ -277,21 +324,63 @@ where
                     &mut hkey,
                 ) != ERROR_SUCCESS
                 {
-                    thread::sleep(std::time::Duration::from_millis(500));
+                    hkey = null_mut();
+                }
+
+                let mut session_hkey: HKEY = null_mut();
+                if let Some(ref sk) = session_subkey_w {
+                    if RegOpenKeyExW(
+                        HKEY_CURRENT_USER,
+                        sk.as_ptr(),
+                        0,
+                        KEY_NOTIFY | KEY_READ,
+                        &mut session_hkey,
+                    ) != ERROR_SUCCESS
+                    {
+                        session_hkey = null_mut();
+                    }
+                }
+
+                if hkey.is_null() && session_hkey.is_null() {
+                    if !activate_handle.is_null() {
+                        let wait = WaitForMultipleObjects(1, &activate_handle, 0, 2_000);
+                        if wait == WAIT_OBJECT_0 {
+                            let _ = show_tx.send(());
+                        }
+                    } else {
+                        thread::sleep(std::time::Duration::from_millis(1000));
+                    }
+                    on_event(WatcherEvent::FallbackTick);
                     continue;
                 }
 
                 let mut armed = false;
                 while !stop_flag.load(Ordering::Relaxed) {
                     if !armed {
-                        if RegNotifyChangeKeyValue(
-                            hkey,
-                            0,
-                            REG_NOTIFY_CHANGE_LAST_SET,
-                            reg_signal,
-                            1,
-                        ) != ERROR_SUCCESS
+                        let mut ok_any = false;
+                        if !hkey.is_null()
+                            && RegNotifyChangeKeyValue(
+                                hkey,
+                                0,
+                                REG_NOTIFY_CHANGE_LAST_SET,
+                                reg_signal,
+                                1,
+                            ) == ERROR_SUCCESS
                         {
+                            ok_any = true;
+                        }
+                        if !session_hkey.is_null()
+                            && RegNotifyChangeKeyValue(
+                                session_hkey,
+                                0,
+                                REG_NOTIFY_CHANGE_LAST_SET,
+                                reg_signal,
+                                1,
+                            ) == ERROR_SUCCESS
+                        {
+                            ok_any = true;
+                        }
+                        if !ok_any {
                             break;
                         }
                         armed = true;
@@ -322,7 +411,12 @@ where
                     }
                 }
 
-                RegCloseKey(hkey);
+                if !hkey.is_null() {
+                    RegCloseKey(hkey);
+                }
+                if !session_hkey.is_null() {
+                    RegCloseKey(session_hkey);
+                }
                 if !stop_flag.load(Ordering::Relaxed) {
                     thread::sleep(std::time::Duration::from_millis(250));
                 }
