@@ -1,5 +1,5 @@
 #define MyAppName "MWallpaper"
-#define MyAppVersion "2.0.1"
+#define MyAppVersion "2.0.2"
 #define MyAppExeName "MWallpaper.exe"
 #define MyAppId "{{A9F2D4B8-6E13-4C7A-8B51-3D9E2F7C4A10}"
 

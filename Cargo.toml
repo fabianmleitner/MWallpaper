@@ -1,6 +1,6 @@
 [package]
 name = "mwallpaper"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 description = "Minimalist native Windows per-desktop & per-monitor wallpaper manager built in Rust with GPUI"
 
@@ -47,12 +47,3 @@ panic = "abort"
 strip = true
 debug-assertions = false
 overflow-checks = false
-
-# gpui 0.2 uses #[cfg(not(debug_assertions))] to require Windows SDK fxc.exe at build time.
-# Restricting debug-assertions = true strictly to gpui (and build scripts) strips all debug
-# assertions from every other crate while still using Windows' built-in d3dcompiler_47.dll.
-[profile.release.package.gpui]
-debug-assertions = true
-
-[profile.release.build-override]
-debug-assertions = true
