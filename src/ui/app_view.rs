@@ -1074,11 +1074,15 @@ impl AppView {
 
             if let Some(image_arc) = thumb {
                 card = card.child(
-                    img(image_arc)
-                        .absolute()
-                        .inset(px(1.0))
-                        .rounded(px(13.0))
-                        .object_fit(ObjectFit::Fill),
+                    div()
+                        .size_full()
+                        .p(px(1.0))
+                        .child(
+                            img(image_arc)
+                                .size_full()
+                                .rounded(px(13.0))
+                                .object_fit(ObjectFit::Fill),
+                        ),
                 );
             } else if is_video {
                 card = card.child(
