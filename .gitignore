@@ -1,8 +1,4 @@
-Bildwechsel.cs
-Bildwechsel.exe
-Bildwechsel.ico
-*.new.exe
+target/
 *.tmp
-check.txt
-Messwerte.log
-preview*.png
+*.log
+*.profraw

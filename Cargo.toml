@@ -1,0 +1,45 @@
+[package]
+name = "mwallpaper"
+version = "2.0.0"
+edition = "2024"
+description = "Minimalist native Windows per-desktop & per-monitor wallpaper manager built in Rust with GPUI"
+
+[[bin]]
+name = "MWallpaper"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { version = "0.2", default-features = false, features = ["font-kit", "runtime_shaders", "windows-manifest"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+dirs = "6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "webp", "ico"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+# gpui 0.2 uses #[cfg(not(debug_assertions))] to require Windows SDK fxc.exe at build time.
+# Enabling debug-assertions with overflow-checks = false keeps full -O3 + LTO codegen while
+# using Windows' built-in d3dcompiler_47.dll runtime shader compiler (zero Windows SDK needed).
+debug-assertions = true
+overflow-checks = false
