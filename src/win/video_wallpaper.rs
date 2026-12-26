@@ -37,13 +37,12 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, FindWindowExW,
     FindWindowW, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsWindow,
-    IsWindowVisible,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageTimeoutW, SetParent,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWL_STYLE, GWLP_USERDATA,
-    HWND_BOTTOM, HWND_MESSAGE, MSG, SMTO_NORMAL, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP,
-    WM_DESTROY, WM_PAINT, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    IsWindowVisible, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
+    SendMessageTimeoutW, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, GWL_STYLE, GWLP_USERDATA, HWND_BOTTOM, HWND_MESSAGE, MSG, SMTO_NORMAL,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_DESTROY, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WS_CHILD, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 const MFP_EVENT_TYPE_MEDIAITEM_SET: u32 = 7;
@@ -54,6 +53,8 @@ const WM_LAYER_SYNC: u32 = WM_APP + 10;
 const WM_LAYER_SHUTDOWN: u32 = WM_APP + 11;
 const WM_VIDEO_LOOP: u32 = WM_APP + 12;
 const WM_VIDEO_MUTE: u32 = WM_APP + 13;
+const WM_LAYER_REATTACH: u32 = WM_APP + 14;
+const REATTACH_TIMER_ID: usize = 1;
 
 const STATIC_HOST_CLASS: &str = "MWallpaperD3DHost";
 const VIDEO_HOST_CLASS: &str = "MWallpaperVideoHost";
@@ -142,6 +143,7 @@ struct D3dStaticSlot {
 impl D3dStaticSlot {
     fn create(
         shared: &D3dShared,
+        ctrl_hwnd: HWND,
         workerw: HWND,
         rect: MonitorRect,
         vx: i32,
@@ -237,6 +239,7 @@ impl D3dStaticSlot {
         };
 
         unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctrl_hwnd as isize);
             SetParent(hwnd, workerw);
             SetWindowLongPtrW(
                 hwnd,
@@ -319,6 +322,7 @@ impl D3dStaticSlot {
     fn destroy(self) {
         unsafe {
             if !self.hwnd.is_null() {
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 ShowWindow(self.hwnd, SW_HIDE);
                 SetParent(self.hwnd, null_mut());
             }
@@ -718,6 +722,7 @@ impl ActiveVideoSlot {
     fn destroy(self) {
         unsafe {
             if !self.hwnd.is_null() {
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                 ShowWindow(self.hwnd, SW_HIDE);
                 SetParent(self.hwnd, null_mut());
             }
@@ -787,6 +792,8 @@ struct LayerWorkerState {
     d3d: Option<D3dShared>,
     static_slots: HashMap<String, D3dStaticSlot>,
     video_slots: HashMap<String, ActiveVideoSlot>,
+    last_assignments: Vec<LayerAssignment>,
+    shutting_down: bool,
     next_slot_id: usize,
     muted: bool,
     rx: mpsc::Receiver<Vec<LayerAssignment>>,
@@ -847,7 +854,9 @@ impl LayerWorkerState {
         if let Some(shared) = self.d3d.as_mut() {
             for (mon_id, (rect, content)) in desired_statics {
                 if !self.static_slots.contains_key(&mon_id) {
-                    if let Some(slot) = D3dStaticSlot::create(shared, workerw, rect, vx, vy) {
+                    if let Some(slot) =
+                        D3dStaticSlot::create(shared, ctrl_hwnd, workerw, rect, vx, vy)
+                    {
                         self.static_slots.insert(mon_id.clone(), slot);
                     }
                 }
@@ -960,11 +969,16 @@ impl LayerWorkerState {
 
                 if hr < 0 || player.is_null() {
                     unsafe {
+                        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                         ShowWindow(hwnd, SW_HIDE);
                         SetParent(hwnd, null_mut());
                         DestroyWindow(hwnd);
                     }
                     continue;
+                }
+
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctrl_hwnd as isize);
                 }
 
                 let slot = ActiveVideoSlot {
@@ -1016,6 +1030,18 @@ unsafe extern "system" fn host_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_DESTROY => {
+            // If Explorer destroys WorkerW during a Windows 11 24H2 virtual-desktop
+            // transition, our child host windows receive WM_DESTROY externally. Notify
+            // the controller to reattach onto the newly created WorkerW immediately.
+            let ctrl = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HWND };
+            if !ctrl.is_null() {
+                unsafe {
+                    PostMessageW(ctrl, WM_LAYER_REATTACH, 0, 0);
+                }
+            }
+            0
+        }
         WM_PAINT | WM_SIZE => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -1037,6 +1063,31 @@ unsafe extern "system" fn layer_ctrl_wnd_proc(
                     latest = Some(batch);
                 }
                 if let Some(batch) = latest {
+                    state.last_assignments = batch.clone();
+                    state.sync(hwnd, batch);
+                }
+            }
+            0
+        }
+        WM_LAYER_REATTACH => {
+            if !ptr.is_null() {
+                let state = unsafe { &mut *ptr };
+                if !state.shutting_down && !state.last_assignments.is_empty() {
+                    unsafe {
+                        SetTimer(hwnd, REATTACH_TIMER_ID, 40, None);
+                    }
+                }
+            }
+            0
+        }
+        WM_TIMER => {
+            if wparam == REATTACH_TIMER_ID && !ptr.is_null() {
+                unsafe {
+                    KillTimer(hwnd, REATTACH_TIMER_ID);
+                }
+                let state = unsafe { &mut *ptr };
+                if !state.shutting_down && !state.last_assignments.is_empty() {
+                    let batch = state.last_assignments.clone();
                     state.sync(hwnd, batch);
                 }
             }
@@ -1059,6 +1110,11 @@ unsafe extern "system" fn layer_ctrl_wnd_proc(
         WM_LAYER_SHUTDOWN => {
             if !ptr.is_null() {
                 let state = unsafe { &mut *ptr };
+                state.shutting_down = true;
+                state.last_assignments.clear();
+                unsafe {
+                    KillTimer(hwnd, REATTACH_TIMER_ID);
+                }
                 state.clear_all();
             }
             unsafe {
@@ -1166,6 +1222,8 @@ impl DesktopLayerManager {
                     d3d: None,
                     static_slots: HashMap::new(),
                     video_slots: HashMap::new(),
+                    last_assignments: Vec::new(),
+                    shutting_down: false,
                     next_slot_id: 0,
                     muted: true,
                     rx,
