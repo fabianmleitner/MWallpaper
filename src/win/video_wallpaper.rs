@@ -137,7 +137,6 @@ struct D3dStaticSlot {
     back_buffer: ID3D11Texture2D,
     rtv: ID3D11RenderTargetView,
     visible: bool,
-    last_key: String,
 }
 
 impl D3dStaticSlot {
@@ -263,21 +262,19 @@ impl D3dStaticSlot {
             back_buffer,
             rtv,
             visible: true,
-            last_key: String::new(),
         })
     }
 
     fn show_color(&mut self, shared: &D3dShared, r: u8, g: u8, b: u8) {
-        let key = format!("C:{r:02X}{g:02X}{b:02X}");
         if !self.visible {
             unsafe {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
             self.visible = true;
-        } else if self.last_key == key {
-            return;
         }
 
+        // Always re-present on sync (<0.1ms GPU clear+flip) so DWM virtual-desktop
+        // transitions never leave a stale/discarded FLIP_DISCARD surface behind.
         let rgba = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
         unsafe {
             shared.context.ClearRenderTargetView(&self.rtv, &rgba);
@@ -285,23 +282,21 @@ impl D3dStaticSlot {
             shared.context.ClearRenderTargetView(&self.rtv, &rgba);
             let _ = self.swap_chain.Present(0, DXGI_PRESENT(0));
         }
-        self.last_key = key;
     }
 
     fn show_image(&mut self, shared: &mut D3dShared, path: &str) {
-        let key = format!("I:{}", path.to_ascii_lowercase());
         if !self.visible {
             unsafe {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
             self.visible = true;
-        } else if self.last_key == key {
-            return;
         }
 
         let w = self.rect.width().max(1) as u32;
         let h = self.rect.height().max(1) as u32;
 
+        // Always re-present from GPU texture cache (<0.1ms VRAM blit+flip) so switching
+        // back to a virtual desktop always refreshes the DXGI FLIP_DISCARD surface.
         if let Some(tex) = shared.get_or_load_texture(path, w, h) {
             unsafe {
                 shared.context.CopyResource(&self.back_buffer, &tex);
@@ -309,7 +304,6 @@ impl D3dStaticSlot {
                 shared.context.CopyResource(&self.back_buffer, &tex);
                 let _ = self.swap_chain.Present(0, DXGI_PRESENT(0));
             }
-            self.last_key = key;
         }
     }
 
