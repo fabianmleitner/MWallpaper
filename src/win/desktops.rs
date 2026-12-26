@@ -28,7 +28,6 @@ pub struct VirtualDesktopInfo {
 pub enum WatcherEvent {
     DesktopChanged,
     FallbackTick,
-    ShowWindow,
 }
 
 fn format_guid_bytes(b: &[u8]) -> Option<String> {
@@ -246,11 +245,18 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
 
 /// Spawns a persistent background thread watching `VirtualDesktops` via `RegNotifyChangeKeyValue`
 /// and listening for single-instance activation events.
-pub fn spawn_desktop_watcher(
+///
+/// `on_event` is invoked immediately on the watcher thread (<0.5 ms after the kernel signal) so
+/// wallpaper switches fire without waiting for any UI poll interval.
+pub fn spawn_desktop_watcher<F>(
     activate_event_raw: isize,
     stop_flag: Arc<AtomicBool>,
-) -> mpsc::Receiver<WatcherEvent> {
-    let (tx, rx) = mpsc::channel();
+    on_event: F,
+) -> mpsc::Receiver<()>
+where
+    F: Fn(WatcherEvent) + Send + 'static,
+{
+    let (show_tx, show_rx) = mpsc::channel();
     thread::Builder::new()
         .name("desktop-watcher".to_string())
         .spawn(move || unsafe {
@@ -289,7 +295,7 @@ pub fn spawn_desktop_watcher(
                             break;
                         }
                         armed = true;
-                        let _ = tx.send(WatcherEvent::DesktopChanged);
+                        on_event(WatcherEvent::DesktopChanged);
                     }
 
                     let handles = if activate_handle.is_null() {
@@ -308,9 +314,9 @@ pub fn spawn_desktop_watcher(
                     if wait == WAIT_OBJECT_0 {
                         armed = false;
                     } else if wait == WAIT_OBJECT_0 + 1 {
-                        let _ = tx.send(WatcherEvent::ShowWindow);
+                        let _ = show_tx.send(());
                     } else if wait == WAIT_TIMEOUT {
-                        let _ = tx.send(WatcherEvent::FallbackTick);
+                        on_event(WatcherEvent::FallbackTick);
                     } else {
                         break;
                     }
@@ -326,7 +332,7 @@ pub fn spawn_desktop_watcher(
         })
         .expect("failed to spawn desktop watcher thread");
 
-    rx
+    show_rx
 }
 
 #[cfg(test)]

@@ -9,12 +9,18 @@ name = "MWallpaper"
 path = "src/main.rs"
 
 [dependencies]
-gpui = { version = "0.2", default-features = false, features = ["font-kit", "runtime_shaders", "windows-manifest"] }
+gpui = { version = "0.2", default-features = false, features = ["runtime_shaders", "windows-manifest"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rfd = "0.15"
-dirs = "6"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "webp", "ico"] }
+smallvec = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -24,6 +30,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -33,13 +40,19 @@ windows-sys = { version = "0.59", features = [
 tempfile = "3"
 
 [profile.release]
-opt-level = 3
-lto = "thin"
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
-# gpui 0.2 uses #[cfg(not(debug_assertions))] to require Windows SDK fxc.exe at build time.
-# Enabling debug-assertions with overflow-checks = false keeps full -O3 + LTO codegen while
-# using Windows' built-in d3dcompiler_47.dll runtime shader compiler (zero Windows SDK needed).
-debug-assertions = true
+debug-assertions = false
 overflow-checks = false
+
+# gpui 0.2 uses #[cfg(not(debug_assertions))] to require Windows SDK fxc.exe at build time.
+# Restricting debug-assertions = true strictly to gpui (and build scripts) strips all debug
+# assertions from every other crate while still using Windows' built-in d3dcompiler_47.dll.
+[profile.release.package.gpui]
+debug-assertions = true
+
+[profile.release.build-override]
+debug-assertions = true

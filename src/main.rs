@@ -10,7 +10,7 @@ use crate::ui::app_view::AppView;
 use crate::ui::icons::EmbeddedIcons;
 use crate::ui::{WINDOW_HEIGHT, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_WIDTH};
 use crate::win::desktops::spawn_desktop_watcher;
-use crate::win::tray::{apply_dark_window_frame, TrayController};
+use crate::win::tray::{apply_dark_window_frame, trim_working_set, TrayController};
 use crate::win::SingleInstance;
 use gpui::{
     px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
@@ -58,7 +58,14 @@ fn main() {
     };
 
     let stop_watcher = Arc::new(AtomicBool::new(false));
-    let watcher_rx = spawn_desktop_watcher(instance.activate_event_raw(), stop_watcher.clone());
+    let state_for_watcher = state.clone();
+    let show_rx = spawn_desktop_watcher(
+        instance.activate_event_raw(),
+        stop_watcher.clone(),
+        move |event| {
+            state_for_watcher.handle_watcher_event(event);
+        },
+    );
 
     let state_for_app = state.clone();
     let stop_for_quit = stop_watcher.clone();
@@ -98,8 +105,17 @@ fn main() {
             let _handle = cx
                 .open_window(options, move |window, cx| {
                     cx.new(|cx| {
-                        let view = AppView::new(state_for_view, tray, tray_rx, watcher_rx, cx);
-                        view.focus_handle.focus(window);
+                        let view = AppView::new(
+                            state_for_view,
+                            tray,
+                            tray_rx,
+                            show_rx,
+                            !start_in_tray,
+                            cx,
+                        );
+                        if !start_in_tray {
+                            view.focus_handle.focus(window);
+                        }
                         view
                     })
                 })
@@ -108,6 +124,9 @@ fn main() {
             cx.foreground_executor()
                 .spawn(async move {
                     apply_dark_window_frame();
+                    if start_in_tray {
+                        trim_working_set();
+                    }
                 })
                 .detach();
         });

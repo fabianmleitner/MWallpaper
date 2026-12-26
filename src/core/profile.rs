@@ -11,7 +11,8 @@ pub struct Choice {
 }
 
 pub fn app_data_dir() -> PathBuf {
-    dirs::data_local_dir()
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
         .join(APP_NAME)
 }
@@ -42,7 +43,7 @@ pub fn is_supported_image_path(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "png" | "bmp" | "tif" | "tiff" | "webp"
+        "jpg" | "jpeg" | "png" | "bmp" | "webp"
     )
 }
 

@@ -3,7 +3,8 @@ use crate::core::profile::{
 };
 use crate::state::{AppSnapshot, SharedAppState};
 use crate::ui::icons::{
-    ICON_CHECK, ICON_IMAGE, ICON_MINUS, ICON_PALETTE, ICON_POWER, ICON_SPARKLES, ICON_VIDEO, ICON_X,
+    ICON_CHECK, ICON_IMAGE, ICON_MINUS, ICON_PALETTE, ICON_POWER, ICON_ROTATE_CCW, ICON_SPARKLES,
+    ICON_VIDEO, ICON_VOLUME, ICON_VOLUME_X, ICON_X,
 };
 use crate::ui::{
     bg_canvas, bg_card, bg_control, bg_control_hover, bg_segment_active, bg_segment_track,
@@ -11,17 +12,16 @@ use crate::ui::{
     status_active, status_error, surface_hover, text_muted, text_primary, text_secondary,
     TITLEBAR_HEIGHT,
 };
-use crate::win::desktops::WatcherEvent;
 use crate::win::tray::{
-    hide_app_window, minimize_app_window, show_app_window, start_window_drag, TrayCommand,
-    TrayController,
+    hide_app_window, minimize_app_window, show_app_window, start_window_drag, trim_working_set,
+    TrayCommand, TrayController,
 };
 use gpui::{
-    div, img, prelude::*, px, rgb, rgba, svg, Context, ExternalPaths, FocusHandle, Hsla, Image,
-    ImageFormat, KeyDownEvent, MouseButton, MouseMoveEvent, ObjectFit, Window, WindowControlArea,
+    div, img, prelude::*, px, rgb, rgba, svg, Context, ExternalPaths, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, MouseMoveEvent, ObjectFit, RenderImage, Window, WindowControlArea,
 };
+use smallvec::smallvec;
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
 use std::path::Path;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -44,7 +44,7 @@ enum PickerDrag {
 pub struct AppView {
     pub state: Arc<SharedAppState>,
     pub focus_handle: FocusHandle,
-    _tray: TrayController,
+    _tray: Arc<TrayController>,
     hovered_display: Option<String>,
     color_picker_display: Option<String>,
     picker_h: f32,
@@ -56,9 +56,10 @@ pub struct AppView {
     discard_target: f32,
     discard_anim_from: f32,
     discard_anim_start: Option<Instant>,
-    sv_cache: Option<(i32, Arc<Image>)>,
-    hue_image: Arc<Image>,
-    thumb_cache: HashMap<(String, u32, u32), Option<Arc<Image>>>,
+    visible: bool,
+    sv_cache: Option<(i32, Arc<RenderImage>)>,
+    hue_image: Arc<RenderImage>,
+    thumb_cache: HashMap<(String, u32, u32), Option<Arc<RenderImage>>>,
     thumb_loading: HashSet<(String, u32, u32)>,
     last_click: Option<(String, Instant)>,
 }
@@ -68,16 +69,27 @@ impl AppView {
         state: Arc<SharedAppState>,
         tray: TrayController,
         tray_rx: mpsc::Receiver<TrayCommand>,
-        watcher_rx: mpsc::Receiver<WatcherEvent>,
+        show_rx: mpsc::Receiver<()>,
+        initially_visible: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
+        let tray = Arc::new(tray);
+        tray.set_video_state(state.has_any_video(), state.is_video_muted());
+        let tray_for_loop = tray.clone();
 
         cx.spawn(async move |this, cx| {
             let mut last_rev = 0u64;
             let mut animating = false;
+            let mut visible = initially_visible;
             loop {
-                let tick_ms = if animating { 8 } else { 40 };
+                let tick_ms = if animating {
+                    8
+                } else if visible {
+                    60
+                } else {
+                    250
+                };
                 cx.background_executor()
                     .timer(Duration::from_millis(tick_ms))
                     .await;
@@ -86,27 +98,29 @@ impl AppView {
                 while let Ok(c) = tray_rx.try_recv() {
                     tray_cmds.push(c);
                 }
-                let mut watcher_events = Vec::new();
-                while let Ok(e) = watcher_rx.try_recv() {
-                    watcher_events.push(e);
+                let mut show_signal = false;
+                while show_rx.try_recv().is_ok() {
+                    show_signal = true;
                 }
 
-                let mut should_show = false;
+                let mut should_show = show_signal;
                 let mut next_animating = false;
+                let mut next_visible = visible;
                 let keep_going = this.update(cx, |view, cx| {
                     view.state.poll_engine_events();
 
-                    for ev in watcher_events.drain(..) {
-                        match ev {
-                            WatcherEvent::ShowWindow => should_show = true,
-                            other => view.state.handle_watcher_event(other),
-                        }
+                    if show_signal {
+                        view.visible = true;
                     }
 
                     for cmd in tray_cmds.drain(..) {
                         match cmd {
-                            TrayCommand::Show => should_show = true,
+                            TrayCommand::Show => {
+                                should_show = true;
+                                view.visible = true;
+                            }
                             TrayCommand::Identify => view.state.identify_displays(),
+                            TrayCommand::ToggleVideoMute => view.state.toggle_video_mute(),
                             TrayCommand::Quit => {
                                 view.state.shutdown();
                                 cx.quit();
@@ -115,7 +129,10 @@ impl AppView {
                         }
                     }
 
-                    let target = if view.state.snapshot().dirty { 1.0 } else { 0.0 };
+                    next_visible = view.visible;
+
+                    // Lock-free atomic check (0 mutex locks, 0 heap allocations when idle)
+                    let target = if view.state.is_dirty() { 1.0 } else { 0.0 };
                     let mut anim_changed = false;
                     if (target - view.discard_target).abs() > f32::EPSILON {
                         view.discard_target = target;
@@ -124,7 +141,6 @@ impl AppView {
                         anim_changed = true;
                     }
                     if let Some(start) = view.discard_anim_start {
-                        // Snappy 125ms exponential ease-out curve
                         let raw = (start.elapsed().as_secs_f32() / 0.125).clamp(0.0, 1.0);
                         let eased = if raw >= 1.0 {
                             1.0
@@ -144,6 +160,12 @@ impl AppView {
 
                     let rev = view.state.revision();
                     if rev != last_rev || anim_changed {
+                        if rev != last_rev {
+                            tray_for_loop.set_video_state(
+                                view.state.has_any_video(),
+                                view.state.is_video_muted(),
+                            );
+                        }
                         last_rev = rev;
                         cx.notify();
                     }
@@ -153,6 +175,7 @@ impl AppView {
                     break;
                 }
                 animating = next_animating;
+                visible = next_visible;
 
                 if should_show {
                     show_app_window();
@@ -176,6 +199,7 @@ impl AppView {
             discard_target: 0.0,
             discard_anim_from: 0.0,
             discard_anim_start: None,
+            visible: initially_visible,
             sv_cache: None,
             hue_image: generate_hue_strip_image(),
             thumb_cache: HashMap::new(),
@@ -185,16 +209,19 @@ impl AppView {
     }
 
     fn hide_to_tray(&mut self, cx: &mut Context<Self>) {
+        self.visible = false;
         self.thumb_cache.clear();
         self.thumb_loading.clear();
+        self.sv_cache = None;
         self.color_picker_display = None;
         self.hovered_display = None;
         self.picker_drag = PickerDrag::None;
         hide_app_window();
+        trim_working_set();
         cx.notify();
     }
 
-    fn ensure_sv_image(&mut self) -> Arc<Image> {
+    fn ensure_sv_image(&mut self) -> Arc<RenderImage> {
         let h_bucket = self.picker_h.round() as i32;
         if let Some((cached_h, img)) = &self.sv_cache {
             if *cached_h == h_bucket {
@@ -212,7 +239,7 @@ impl AppView {
         aspect_w: u32,
         aspect_h: u32,
         cx: &mut Context<Self>,
-    ) -> Option<Arc<Image>> {
+    ) -> Option<Arc<RenderImage>> {
         let g = gcd(aspect_w.max(1), aspect_h.max(1));
         let key = (path.to_string(), aspect_w.max(1) / g, aspect_h.max(1) / g);
 
@@ -230,7 +257,7 @@ impl AppView {
 
         cx.spawn(async move |this, cx| {
             let (p, aw, ah) = key.clone();
-            let decoded: Option<Arc<Image>> = cx
+            let decoded: Option<Arc<RenderImage>> = cx
                 .background_executor()
                 .spawn(async move { load_aspect_cropped_thumbnail(&p, aw, ah) })
                 .await;
@@ -256,15 +283,11 @@ impl AppView {
         cx.notify();
 
         std::thread::spawn(move || {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose Wallpaper Image")
-                .add_filter(
-                    "Images",
-                    &["jpg", "jpeg", "png", "bmp", "tif", "tiff", "webp"],
-                )
-                .pick_file()
-            {
-                let path_str = path.to_string_lossy().into_owned();
+            if let Some(path_str) = crate::win::pick_file_dialog(
+                "Choose Wallpaper Image",
+                "Images (*.jpg;*.jpeg;*.png;*.bmp;*.webp)",
+                "*.jpg;*.jpeg;*.png;*.bmp;*.webp",
+            ) {
                 state.set_wallpaper_for(&display_id, path_str);
             }
         });
@@ -276,15 +299,11 @@ impl AppView {
         cx.notify();
 
         std::thread::spawn(move || {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose Wallpaper Video")
-                .add_filter(
-                    "Videos",
-                    &["mp4", "webm", "mkv", "mov", "wmv", "avi", "m4v"],
-                )
-                .pick_file()
-            {
-                let path_str = path.to_string_lossy().into_owned();
+            if let Some(path_str) = crate::win::pick_file_dialog(
+                "Choose Wallpaper Video",
+                "Videos (*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi;*.m4v)",
+                "*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.avi;*.m4v",
+            ) {
                 state.set_wallpaper_for(&display_id, path_str);
             }
         });
@@ -682,6 +701,79 @@ impl AppView {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
+                    .when(snap.has_video, |el| {
+                        el.child(
+                            div()
+                                .id("util-mute")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .rounded(px(8.0))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(surface_hover()))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.state.toggle_video_mute();
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(icon(
+                                    if snap.video_muted {
+                                        ICON_VOLUME_X
+                                    } else {
+                                        ICON_VOLUME
+                                    },
+                                    12.5,
+                                    if snap.video_muted {
+                                        text_muted()
+                                    } else {
+                                        status_active()
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(if snap.video_muted {
+                                            text_secondary()
+                                        } else {
+                                            text_primary()
+                                        })
+                                        .child(if snap.video_muted { "Muted" } else { "Sound On" }),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("util-reset")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(28.0))
+                            .px(px(10.0))
+                            .rounded(px(8.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(surface_hover()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.color_picker_display = None;
+                                    this.state.reset_selected_desktop();
+                                    cx.notify();
+                                }),
+                            )
+                            .child(icon(ICON_ROTATE_CCW, 12.0, text_secondary()))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(text_secondary())
+                                    .child("Reset"),
+                            ),
+                    )
                     .child(
                         div()
                             .id("util-identify")
@@ -900,10 +992,10 @@ impl AppView {
                 .map(|c| c.value.clone())
                 .unwrap_or_else(|| display.original_wallpaper.clone());
 
-            let w = (display.rect.width() as f32 * scale - 12.0).max(48.0);
-            let h = (display.rect.height() as f32 * scale - 12.0).max(34.0);
-            let left = offset_x + (display.rect.left - min_x) as f32 * scale + 6.0;
-            let top = offset_y + (display.rect.top - min_y) as f32 * scale + 6.0;
+            let w = (display.rect.width() as f32 * scale - 12.0).max(48.0).round();
+            let h = (display.rect.height() as f32 * scale - 12.0).max(34.0).round();
+            let left = (offset_x + (display.rect.left - min_x) as f32 * scale + 6.0).round();
+            let top = (offset_y + (display.rect.top - min_y) as f32 * scale + 6.0).round();
 
             let solid_color = parse_hex_color(&choice_val);
             let is_video = is_supported_video_path(Path::new(&choice_val));
@@ -924,7 +1016,14 @@ impl AppView {
             let display_id_img = display.id.clone();
             let display_id_vid = display.id.clone();
             let display_id_col = display.id.clone();
+            let display_id_rst = display.id.clone();
             let choice_for_col = choice_val.clone();
+
+            let card_border_color = if hovered || selected {
+                border_selected()
+            } else {
+                border_subtle()
+            };
 
             let mut card = div()
                 .id(("monitor-card", idx))
@@ -936,12 +1035,6 @@ impl AppView {
                 .rounded(px(14.0))
                 .overflow_hidden()
                 .cursor_pointer()
-                .border_1()
-                .border_color(if hovered || selected {
-                    border_selected()
-                } else {
-                    border_subtle()
-                })
                 .bg(if let Some((r, g, b)) = solid_color {
                     color_from_rgb(r, g, b)
                 } else {
@@ -982,7 +1075,8 @@ impl AppView {
             if let Some(image_arc) = thumb {
                 card = card.child(
                     img(image_arc)
-                        .size_full()
+                        .absolute()
+                        .inset(px(1.0))
                         .rounded(px(13.0))
                         .object_fit(ObjectFit::Fill),
                 );
@@ -1033,6 +1127,16 @@ impl AppView {
                 );
             }
 
+            // Crisp integer-aligned 1px border frame drawn above the image so rounded corners stay clean
+            card = card.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(14.0))
+                    .border_1()
+                    .border_color(card_border_color),
+            );
+
             // Frosted translucent glass hover overlay (background stays clearly visible through it!)
             if hovered {
                 let compact = w < 250.0;
@@ -1049,7 +1153,7 @@ impl AppView {
                 card = card.child(
                     div()
                         .absolute()
-                        .inset_0()
+                        .inset(px(1.0))
                         .rounded(px(13.0))
                         .bg(rgba(0x09090b66))
                         .flex()
@@ -1161,7 +1265,63 @@ impl AppView {
                                                     .child("Color"),
                                             )
                                         }),
-                                ),
+                                )
+                                .child(
+                                    div()
+                                        .id(("hov-reset", idx))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .w(px(28.0))
+                                        .h(px(28.0))
+                                        .rounded_full()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgba(0xffffff22)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.state.reset_display(&display_id_rst);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(icon(ICON_ROTATE_CCW, 12.5, text_secondary())),
+                                )
+                                .when(is_video, |pill| {
+                                    pill.child(
+                                        div()
+                                            .id(("hov-mute", idx))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .w(px(28.0))
+                                            .h(px(28.0))
+                                            .rounded_full()
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(rgba(0xffffff22)))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.state.toggle_video_mute();
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child(icon(
+                                                if snap.video_muted {
+                                                    ICON_VOLUME_X
+                                                } else {
+                                                    ICON_VOLUME
+                                                },
+                                                13.0,
+                                                if snap.video_muted {
+                                                    text_secondary()
+                                                } else {
+                                                    status_active()
+                                                },
+                                            )),
+                                    )
+                                }),
                         )
                         // Subtle bottom glass caption
                         .child(
@@ -1479,37 +1639,49 @@ fn gcd(mut a: u32, mut b: u32) -> u32 {
     a.max(1)
 }
 
-fn generate_sv_gradient_image(hue: f32) -> Arc<Image> {
-    const W: u32 = 192;
-    const H: u32 = 112;
-    let mut img_buf = image::RgbaImage::new(W, H);
+fn bgra_to_render_image(buf: image::RgbaImage) -> Arc<RenderImage> {
+    Arc::new(RenderImage::new(smallvec![image::Frame::new(buf)]))
+}
+
+fn generate_sv_gradient_image(hue: f32) -> Arc<RenderImage> {
+    const W: u32 = 160;
+    const H: u32 = 96;
+    let mut buf = image::RgbaImage::new(W, H);
+    let raw: &mut [u8] = buf.as_mut();
     for y in 0..H {
         let v = 1.0 - (y as f32) / ((H - 1) as f32);
+        let row_off = (y * W * 4) as usize;
         for x in 0..W {
             let s = (x as f32) / ((W - 1) as f32);
             let (r, g, b) = hsv_to_rgb(hue, s, v);
-            img_buf.put_pixel(x, y, image::Rgba([r, g, b, 255]));
+            let i = row_off + (x as usize) * 4;
+            // GPUI RenderImage expects premultiplied BGRA pixels directly (zero PNG encode/decode)
+            raw[i] = b;
+            raw[i + 1] = g;
+            raw[i + 2] = r;
+            raw[i + 3] = 255;
         }
     }
-    let mut bytes = Cursor::new(Vec::new());
-    let _ = img_buf.write_to(&mut bytes, image::ImageFormat::Png);
-    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.into_inner()))
+    bgra_to_render_image(buf)
 }
 
-fn generate_hue_strip_image() -> Arc<Image> {
-    const W: u32 = 240;
-    const H: u32 = 12;
-    let mut img_buf = image::RgbaImage::new(W, H);
+fn generate_hue_strip_image() -> Arc<RenderImage> {
+    const W: u32 = 200;
+    const H: u32 = 8;
+    let mut buf = image::RgbaImage::new(W, H);
+    let raw: &mut [u8] = buf.as_mut();
     for x in 0..W {
         let h = (x as f32 / (W - 1) as f32) * 360.0;
         let (r, g, b) = hsv_to_rgb(h, 1.0, 1.0);
         for y in 0..H {
-            img_buf.put_pixel(x, y, image::Rgba([r, g, b, 255]));
+            let i = ((y * W + x) * 4) as usize;
+            raw[i] = b;
+            raw[i + 1] = g;
+            raw[i + 2] = r;
+            raw[i + 3] = 255;
         }
     }
-    let mut bytes = Cursor::new(Vec::new());
-    let _ = img_buf.write_to(&mut bytes, image::ImageFormat::Png);
-    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.into_inner()))
+    bgra_to_render_image(buf)
 }
 
 fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
@@ -1560,7 +1732,11 @@ fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     (h, s, max)
 }
 
-fn load_aspect_cropped_thumbnail(path: &str, aspect_w: u32, aspect_h: u32) -> Option<Arc<Image>> {
+fn load_aspect_cropped_thumbnail(
+    path: &str,
+    aspect_w: u32,
+    aspect_h: u32,
+) -> Option<Arc<RenderImage>> {
     let decoded = image::open(path).ok()?;
     let (src_w, src_h) = (decoded.width(), decoded.height());
     if src_w == 0 || src_h == 0 {
@@ -1584,18 +1760,25 @@ fn load_aspect_cropped_thumbnail(path: &str, aspect_w: u32, aspect_h: u32) -> Op
         decoded
     };
 
-    let resized = if cropped.width() > 960 || cropped.height() > 540 {
-        cropped.thumbnail(960, 540)
-    } else {
+    // Window is fixed at 717x500; 640x360 is sharper than 1:1 display pixels and uses 55% less RAM
+    let mut rgba = if cropped.width() > 640 || cropped.height() > 360 {
+        let scale = (640.0 / cropped.width() as f64).min(360.0 / cropped.height() as f64);
+        let nw = ((cropped.width() as f64 * scale).round() as u32).max(1);
+        let nh = ((cropped.height() as f64 * scale).round() as u32).max(1);
         cropped
+            .resize_exact(nw, nh, image::imageops::FilterType::Triangle)
+            .to_rgba8()
+    } else {
+        cropped.to_rgba8()
     };
 
-    let mut buf = Cursor::new(Vec::new());
-    resized.write_to(&mut buf, image::ImageFormat::Png).ok()?;
-    Some(Arc::new(Image::from_bytes(
-        ImageFormat::Png,
-        buf.into_inner(),
-    )))
+    // Swizzle RGBA -> BGRA in-place for direct GPU upload (zero PNG encode/decode roundtrip)
+    let raw: &mut [u8] = rgba.as_mut();
+    for px in raw.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+
+    Some(bgra_to_render_image(rgba))
 }
 
 impl Render for AppView {

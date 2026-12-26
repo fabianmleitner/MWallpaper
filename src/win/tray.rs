@@ -3,8 +3,8 @@
 use crate::win::{encode_wide, APP_NAME};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::{mpsc, Once};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{mpsc, Arc, Once, OnceLock};
 use std::thread::{self, JoinHandle};
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -16,9 +16,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, RGBQUAD,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallWindowProcW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
@@ -31,10 +36,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MSG, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOW, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, WM_CLOSE, WM_DESTROY,
     WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_NULL, WM_RBUTTONUP,
-    WM_SETICON, WM_USER, WNDCLASSEXW, WNDPROC, WS_MAXIMIZEBOX,
+    WM_SETICON, WM_SETTINGCHANGE, WM_USER, WNDCLASSEXW, WNDPROC, WS_MAXIMIZEBOX,
 };
 
 const EMBEDDED_APP_ICON_PNG: &[u8] = include_bytes!("../../assets/AppIcon.png");
+const EMBEDDED_TRAY_DARK_PNG: &[u8] = include_bytes!("../../assets/TrayIconDark.png");
+const EMBEDDED_TRAY_LIGHT_PNG: &[u8] = include_bytes!("../../assets/TrayIconLight.png");
 const TRAY_CLASS_NAME: &str = "MWallpaperTrayMsgWindow";
 const TRAY_ICON_UID: u32 = 1;
 const WM_TRAY_CALLBACK: u32 = WM_USER + 1;
@@ -42,7 +49,8 @@ const WM_TRAY_SHUTDOWN: u32 = WM_USER + 2;
 
 const MENU_ID_OPEN: usize = 1001;
 const MENU_ID_IDENTIFY: usize = 1002;
-const MENU_ID_QUIT: usize = 1003;
+const MENU_ID_TOGGLE_MUTE: usize = 1003;
+const MENU_ID_QUIT: usize = 1004;
 
 static REGISTER_CLASS_ONCE: Once = Once::new();
 static TRAY_WINDOW_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -55,41 +63,47 @@ static LOCKED_H: AtomicIsize = AtomicIsize::new(0);
 pub enum TrayCommand {
     Show,
     Identify,
+    ToggleVideoMute,
     Quit,
 }
 
-fn create_app_hicon(size_px: u32) -> Option<HICON> {
-    let mut src = image::load_from_memory(EMBEDDED_APP_ICON_PNG).ok()?.to_rgba8();
-    let (sw, sh) = src.dimensions();
-
-    // Tightly crop transparent outer margin so the icon fills the Windows taskbar slot crisply
-    let mut min_x = sw;
-    let mut min_y = sh;
-    let mut max_x = 0u32;
-    let mut max_y = 0u32;
-    for y in 0..sh {
-        for x in 0..sw {
-            if src.get_pixel(x, y)[3] > 8 {
-                min_x = min_x.min(x);
-                min_y = min_y.min(y);
-                max_x = max_x.max(x);
-                max_y = max_y.max(y);
-            }
+fn is_windows_taskbar_light_mode() -> bool {
+    let subkey_w = encode_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value_w = encode_wide("SystemUsesLightTheme");
+    unsafe {
+        let mut hkey: HKEY = null_mut();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return false;
         }
+        let mut data_type: u32 = 0;
+        let mut val: u32 = 0;
+        let mut len: u32 = std::mem::size_of::<u32>() as u32;
+        let st = RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            null_mut(),
+            &mut data_type,
+            (&mut val as *mut u32).cast(),
+            &mut len,
+        );
+        RegCloseKey(hkey);
+        st == 0 && data_type == REG_DWORD && val != 0
     }
-    let cropped = if max_x > min_x && max_y > min_y {
-        image::imageops::crop(&mut src, min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
-            .to_image()
-    } else {
-        src
-    };
+}
 
-    let resized =
-        image::imageops::resize(&cropped, size_px, size_px, image::imageops::FilterType::Lanczos3);
-    let rgba = resized.as_raw();
-    let w = size_px;
-    let h = size_px;
+static APP_ICON_RGBA: OnceLock<Option<image::RgbaImage>> = OnceLock::new();
 
+fn app_icon_source() -> Option<&'static image::RgbaImage> {
+    APP_ICON_RGBA
+        .get_or_init(|| {
+            image::load_from_memory(EMBEDDED_APP_ICON_PNG)
+                .ok()
+                .map(|img| img.to_rgba8())
+        })
+        .as_ref()
+}
+
+fn rgba_slice_to_hicon(rgba: &[u8], w: u32, h: u32) -> Option<HICON> {
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -148,17 +162,63 @@ fn create_app_hicon(size_px: u32) -> Option<HICON> {
     }
 }
 
-fn create_tray_hicon() -> Option<HICON> {
-    create_app_hicon(32)
+fn create_app_hicon(size_px: u32) -> Option<HICON> {
+    let src = app_icon_source()?;
+    let owned;
+    let rgba: &[u8] = if src.width() == size_px && src.height() == size_px {
+        src.as_raw()
+    } else {
+        owned = image::imageops::resize(
+            src,
+            size_px,
+            size_px,
+            image::imageops::FilterType::Triangle,
+        );
+        owned.as_raw()
+    };
+    rgba_slice_to_hicon(rgba, size_px, size_px)
+}
+
+fn create_tray_hicon(light_taskbar: bool) -> Option<HICON> {
+    let bytes = if light_taskbar {
+        EMBEDDED_TRAY_LIGHT_PNG
+    } else {
+        EMBEDDED_TRAY_DARK_PNG
+    };
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let resized = image::imageops::resize(&img, 32, 32, image::imageops::FilterType::Triangle);
+    rgba_slice_to_hicon(resized.as_raw(), 32, 32)
 }
 
 struct TrayWindowState {
     tx: mpsc::Sender<TrayCommand>,
+    has_video: Arc<AtomicBool>,
+    video_muted: Arc<AtomicBool>,
+    light_taskbar: bool,
     nid: NOTIFYICONDATAW,
     icon_added: bool,
 }
 
 impl TrayWindowState {
+    fn refresh_theme_icon(&mut self) {
+        let light = is_windows_taskbar_light_mode();
+        if light == self.light_taskbar || !self.icon_added {
+            return;
+        }
+        if let Some(new_icon) = create_tray_hicon(light) {
+            let old = self.nid.hIcon;
+            self.nid.hIcon = new_icon;
+            self.nid.uFlags = NIF_ICON;
+            unsafe {
+                Shell_NotifyIconW(NIM_MODIFY, &self.nid);
+                if !old.is_null() {
+                    DestroyIcon(old);
+                }
+            }
+            self.light_taskbar = light;
+        }
+    }
+
     fn remove_icon(&mut self) {
         if self.icon_added {
             unsafe {
@@ -175,7 +235,12 @@ impl TrayWindowState {
     }
 }
 
-fn show_context_menu(hwnd: HWND, tx: &mpsc::Sender<TrayCommand>) {
+fn show_context_menu(
+    hwnd: HWND,
+    tx: &mpsc::Sender<TrayCommand>,
+    has_video: bool,
+    video_muted: bool,
+) {
     unsafe {
         SetForegroundWindow(hwnd);
         let menu = CreatePopupMenu();
@@ -189,6 +254,14 @@ fn show_context_menu(hwnd: HWND, tx: &mpsc::Sender<TrayCommand>) {
 
         AppendMenuW(menu, MF_STRING, MENU_ID_OPEN, open_lbl.as_ptr());
         AppendMenuW(menu, MF_STRING, MENU_ID_IDENTIFY, identify_lbl.as_ptr());
+        if has_video {
+            let mute_lbl = encode_wide(if video_muted {
+                "Unmute Video"
+            } else {
+                "Mute Video"
+            });
+            AppendMenuW(menu, MF_STRING, MENU_ID_TOGGLE_MUTE, mute_lbl.as_ptr());
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, MENU_ID_QUIT, quit_lbl.as_ptr());
 
@@ -212,6 +285,9 @@ fn show_context_menu(hwnd: HWND, tx: &mpsc::Sender<TrayCommand>) {
             }
             MENU_ID_IDENTIFY => {
                 let _ = tx.send(TrayCommand::Identify);
+            }
+            MENU_ID_TOGGLE_MUTE => {
+                let _ = tx.send(TrayCommand::ToggleVideoMute);
             }
             MENU_ID_QUIT => {
                 let _ = tx.send(TrayCommand::Quit);
@@ -238,9 +314,22 @@ unsafe extern "system" fn tray_wnd_proc(
                         let _ = state.tx.send(TrayCommand::Show);
                     }
                     WM_RBUTTONUP => {
-                        show_context_menu(hwnd, &state.tx);
+                        show_context_menu(
+                            hwnd,
+                            &state.tx,
+                            state.has_video.load(Ordering::Relaxed),
+                            state.video_muted.load(Ordering::Relaxed),
+                        );
                     }
                     _ => {}
+                }
+            }
+            0
+        }
+        WM_SETTINGCHANGE => {
+            if !state_ptr.is_null() {
+                unsafe {
+                    (*state_ptr).refresh_theme_icon();
                 }
             }
             0
@@ -272,12 +361,19 @@ unsafe extern "system" fn tray_wnd_proc(
 }
 
 pub struct TrayController {
+    has_video: Arc<AtomicBool>,
+    video_muted: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl TrayController {
     pub fn start() -> (Self, mpsc::Receiver<TrayCommand>) {
         let (tx, rx) = mpsc::channel();
+        let has_video = Arc::new(AtomicBool::new(false));
+        let video_muted = Arc::new(AtomicBool::new(true));
+        let hv_thread = has_video.clone();
+        let vm_thread = video_muted.clone();
+
         let handle = thread::Builder::new()
             .name("mwallpaper-tray".to_string())
             .spawn(move || unsafe {
@@ -320,13 +416,14 @@ impl TrayController {
                 }
                 TRAY_WINDOW_HWND.store(hwnd as isize, Ordering::SeqCst);
 
+                let light_taskbar = is_windows_taskbar_light_mode();
                 let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
                 nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
                 nid.hWnd = hwnd;
                 nid.uID = TRAY_ICON_UID;
                 nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
                 nid.uCallbackMessage = WM_TRAY_CALLBACK;
-                nid.hIcon = create_tray_hicon().unwrap_or(null_mut());
+                nid.hIcon = create_tray_hicon(light_taskbar).unwrap_or(null_mut());
 
                 let tip_w = encode_wide(APP_NAME);
                 let n = tip_w.len().min(nid.szTip.len());
@@ -335,6 +432,9 @@ impl TrayController {
                 let icon_added = Shell_NotifyIconW(NIM_ADD, &nid) != 0;
                 let state = Box::into_raw(Box::new(TrayWindowState {
                     tx,
+                    has_video: hv_thread,
+                    video_muted: vm_thread,
+                    light_taskbar,
                     nid,
                     icon_added,
                 }));
@@ -355,10 +455,17 @@ impl TrayController {
 
         (
             Self {
+                has_video,
+                video_muted,
                 thread: Some(handle),
             },
             rx,
         )
+    }
+
+    pub fn set_video_state(&self, has_video: bool, muted: bool) {
+        self.has_video.store(has_video, Ordering::Relaxed);
+        self.video_muted.store(muted, Ordering::Relaxed);
     }
 }
 
@@ -573,5 +680,11 @@ pub fn start_window_drag() {
     unsafe {
         ReleaseCapture();
         PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+    }
+}
+
+pub fn trim_working_set() {
+    unsafe {
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }

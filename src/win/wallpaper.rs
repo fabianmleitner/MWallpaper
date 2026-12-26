@@ -1,4 +1,5 @@
-//! Safe Rust wrapper around the Windows `IDesktopWallpaper` COM interface.
+//! Safe Rust wrapper around the Windows `IDesktopWallpaper` COM interface (read-only display
+//! & current wallpaper detection).
 
 use crate::win::encode_wide;
 use std::ffi::c_void;
@@ -23,8 +24,6 @@ const IID_IDESKTOP_WALLPAPER: GUID = GUID {
     data3: 0x4E14,
     data4: [0x9A, 0x89, 0x01, 0x99, 0xBB, 0xB6, 0xF9, 0x3B],
 };
-
-pub const DWPOS_FILL: i32 = 4;
 
 #[repr(C)]
 struct IDesktopWallpaperVtbl {
@@ -180,32 +179,11 @@ impl DesktopWallpaperSession {
         Ok(take_cotask_pwstr(out))
     }
 
-    /// Pass `monitor_id = None` to set all monitors in a single Windows shell call.
-    pub fn set_wallpaper(&self, monitor_id: Option<&str>, path: &str) -> Result<(), String> {
-        let id_w = monitor_id.map(encode_wide);
-        let path_w = encode_wide(path);
-        let id_ptr = id_w.as_ref().map(|v| v.as_ptr()).unwrap_or(null());
-        let hr = unsafe { (self.vtbl().set_wallpaper)(self.raw.cast(), id_ptr, path_w.as_ptr()) };
-        check_hr(hr, "SetWallpaper")
-    }
-
     pub fn get_background_color(&self) -> Result<u32, String> {
         let mut color = 0u32;
         let hr = unsafe { (self.vtbl().get_background_color)(self.raw.cast(), &mut color) };
         check_hr(hr, "GetBackgroundColor")?;
         Ok(color)
-    }
-
-    pub fn get_position(&self) -> Result<i32, String> {
-        let mut pos = 0i32;
-        let hr = unsafe { (self.vtbl().get_position)(self.raw.cast(), &mut pos) };
-        check_hr(hr, "GetPosition")?;
-        Ok(pos)
-    }
-
-    pub fn set_position(&self, position: i32) -> Result<(), String> {
-        let hr = unsafe { (self.vtbl().set_position)(self.raw.cast(), position) };
-        check_hr(hr, "SetPosition")
     }
 }
 
